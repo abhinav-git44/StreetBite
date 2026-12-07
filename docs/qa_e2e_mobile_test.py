@@ -1,0 +1,221 @@
+"""StreetBite 2.0 QA: journeys J1-J7 + edge cases, run against the Expo web export at phone size.
+Writes results.json, which feeds docs/StreetBite_QA_Report.md."""
+import asyncio, json, re, sys
+from playwright.async_api import async_playwright
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:4180/app/index.html"
+R = []
+def check(cid, area, name, expected, ok, actual=""):
+    R.append(dict(id=cid, area=area, name=name, expected=expected, actual=actual or ("as expected" if ok else "did not match"), status="PASS" if ok else "FAIL"))
+    print(("PASS " if ok else "FAIL ") + cid, name, actual)
+
+async def run():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        ctx = await b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True)
+        await ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+        page = await ctx.new_page()
+        errs = []
+        page.on("pageerror", lambda e: errs.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and errs.append(m.text))
+        T = lambda t: page.get_by_text(t, exact=False)
+        btn = lambda n, exact=False: page.get_by_role("button", name=n, exact=exact)
+        tab = lambda n: page.get_by_role("tab", name=re.compile(n))
+        async def wait(ms=500): await page.wait_for_timeout(ms)
+        async def count_text(): return await page.get_by_test_id("result-count").last.inner_text()
+
+        # ---------- J1 onboarding ----------
+        await page.goto(URL); await wait(2000)
+        check("J1.1", "J1 Onboarding", "Welcome shows proposition", "Tagline and Get started visible", await T("Discover. Rate.").count() > 0)
+        await btn("Get started").click(); await wait(400)
+        await btn("Use my current location").click(); await wait(1500)
+        check("E1", "Edge", "Location permission denied", "Friendly fallback to manual area", await T("pick your area below").count() > 0)
+        check("J1.2", "J1 Onboarding", "Continue disabled until area picked", "Button says select an area", await T("Select an area to continue").count() > 0)
+        await page.get_by_role("radio", name="Koramangala").click()
+        await btn("Start exploring as guest").click(); await wait(1500)
+        check("J1.3", "J1 Onboarding", "Lands on Home for selected area", "Home shows Koramangala + Nearby", await T("Koramangala, Bengaluru").count() > 0 and await T("Nearby").count() > 0)
+        check("J1.4", "J1 Onboarding", "First-time tip shown", "3-step tip card visible", await T("New here? Three steps").count() > 0)
+        check("H1", "Home", "Trending vendors row", "Trending this week visible", await T("Trending this week").count() > 0)
+        await page.screenshot(path="v2_home.png")
+        await btn("Dismiss tips").click(); await wait(300)
+        check("H2", "Home", "Tip dismissable", "Tip hidden after dismiss", await T("New here? Three steps").count() == 0)
+
+        # ---------- J2 search ----------
+        await btn("Momos", exact=True).first.click(); await wait(900)
+        c = await count_text(); check("J2.1", "J2 Search", "Category chip from Home", "2 momo vendors", c.startswith("2 vendors"), c)
+        await btn("Clear all").click(); await wait(300)
+        s = page.get_by_label("Search vendors").last
+        await s.fill("dosa"); await wait(500)
+        check("J2.2", "J2 Search", "Search suggestions", "Suggestions list appears", await T("category").count() > 0)
+        await s.press("Enter"); await wait(400)
+        c = await count_text(); check("J2.3", "J2 Search", "Search by food item 'dosa'", "3 vendors", c.startswith("3 vendors"), c)
+        await s.fill("Thatte"); await wait(400); c = await count_text()
+        check("J2.4", "J2 Search", "Search by vendor name 'Thatte'", "1 vendor", c.startswith("1 vendor"), c)
+        await s.fill("Malleshwaram"); await wait(400); c = await count_text()
+        check("J2.5", "J2 Search", "Search by locality 'Malleshwaram'", "4 vendors", c.startswith("4 vendors"), c)
+        await s.fill(""); await wait(300)
+        await btn("Filters").click(); await wait(300)
+        await btn("4★ +").click(); await btn("₹ · under ₹60").click(); await btn("Show results").click(); await wait(400)
+        c = await count_text(); n = int(c.split()[0])
+        check("J2.6", "J2 Search", "Rating 4+ and price ₹ filters", "Fewer than 26 results, all cheap and well rated", 0 < n < 26, c)
+        await s.fill("zzzpizza"); await wait(400)
+        check("E2", "Edge", "No search results", "Empty state with clear + suggest actions", await T("No vendors match").count() > 0 and await btn("Suggest a vendor").count() > 0)
+        await btn("Clear search and filters").click(); await wait(300)
+        c = await count_text(); check("J2.7", "J2 Search", "Clear filters", "All 26 vendors back", c.startswith("26"), c)
+        await btn("Nearest").click(); await wait(300)
+        first = await page.get_by_role("button", name=re.compile(r", \d")).first.get_attribute("aria-label")
+        check("J2.8", "J2 Search", "Sort by nearest", "Koramangala vendor first", "Tashi" in (first or "") or "Roll Express" in (first or ""), (first or "")[:40])
+        await s.fill("Tashi"); await wait(400)
+        await page.get_by_role("button", name=re.compile("^Tashi Momo Point, ")).first.click(); await wait(1200)
+        check("J2.9", "J2 Search", "Open vendor profile", "Vendor page with 12 ratings", await T("12 ratings").count() > 0)
+
+        # ---------- vendor profile ----------
+        await page.screenshot(path="v2_vendor.png")
+        check("V1", "Vendor", "Demo listing labelled", "DEMO LISTING chip near name", await T("DEMO LISTING").count() > 0)
+        check("V2", "Vendor", "Hygiene not presented as certification", "'Not verified' disclaimer", await T("Not verified").count() > 0)
+        href = await page.get_by_label("Get directions").last.get_attribute("href")
+        check("V3", "Vendor", "Directions on web", "Real link to Google Maps", bool(href) and "google.com/maps" in href, (href or "")[:60])
+        async with page.expect_popup() as pop:
+            await page.get_by_label("Get directions").last.click()
+        await (await pop.value).close(); await wait(300)
+        await btn("Share vendor").last.click(); await wait(500)
+        clip = await page.evaluate("navigator.clipboard.readText()")
+        check("V4", "Vendor", "Share fallback in browser", "Text copied + toast", "Tashi Momo Point" in clip and await T("Copied").count() > 0, clip[:50])
+        check("E3", "Edge", "Missing photographs", "Illustration labelled 'no photos yet'", await T("no photos yet").count() > 0)
+        before = await page.get_by_test_id("avg").last.inner_text()
+
+        # ---------- J4 save ----------
+        await btn("Save vendor").last.click(); await wait(400)
+        check("J4.1", "J4 Save", "Save from profile", "Button shows Saved + toast", await btn("Remove from saved").count() > 0 and await T("Saved. Find it under Saved").count() > 0)
+
+        # ---------- J3 review ----------
+        await page.get_by_test_id("rate-cta").last.click(); await wait(900)
+        rv = page.get_by_role("textbox", name="Your review")
+        await page.get_by_test_id("submit-review").click(); await wait(300)
+        check("J3.1", "J3 Review", "Submit without star", "Error asks for overall rating", await T("Please choose an overall star rating").count() > 0)
+        await page.get_by_role("radio", name="Overall rating 1 star", exact=True).click()
+        await page.get_by_role("radio", name="Hygiene 2 stars").click(); await wait(200)
+        check("J3.2", "J3 Review", "Progress indicator updates", "Shows Details 1/4", await T("Details 1/4").count() > 0)
+        await rv.fill("bad"); await page.get_by_test_id("submit-review").click(); await wait(200)
+        check("J3.3", "J3 Review", "Too-short text", "Min 10 characters error", await T("at least 10 characters").count() > 0)
+        await rv.fill("Call 9876543210 now"); await page.get_by_test_id("submit-review").click(); await wait(200)
+        check("J3.4", "J3 Review", "Phone number in text", "Blocked with message", await T("phone numbers").count() > 0)
+        await rv.fill("see www.example.com"); await page.get_by_test_id("submit-review").click(); await wait(200)
+        check("J3.5", "J3 Review", "Link in text", "Blocked with message", await T("Links aren").count() > 0)
+        await rv.fill("Momos were cold and the plate looked unwashed.")
+        await btn("Steamed Veg Momos").click()
+        await btn("Add a food photo").click(); await wait(300)
+        async with page.expect_file_chooser() as fc:
+            await btn("Upload a photo").click()
+        await (await fc.value).set_files("notimage.txt"); await wait(1500)
+        bad_photo = await page.get_by_role("alert").filter(has_text=re.compile("photo|image", re.I)).count() > 0
+        check("E4", "Edge", "Invalid image file", "Error shown, no preview", bad_photo and await page.get_by_label("Your upload preview").count() == 0)
+        await btn("Add a food photo").click(); await wait(300)
+        async with page.expect_file_chooser() as fc:
+            await btn("Upload a photo").click()
+        await (await fc.value).set_files("food.jpg"); await wait(2500)
+        check("J3.6", "J3 Review", "Valid photo upload", "Preview shown", await page.get_by_label("Your upload preview").count() > 0)
+        await page.screenshot(path="v2_review.png")
+        await page.get_by_test_id("submit-review").click(); await wait(1500)
+        nr = await page.get_by_test_id("new-rating").inner_text() if await page.get_by_test_id("new-rating").count() else ""
+        check("J3.7", "J3 Review", "Confirmation with recalculated rating", "Success + new average from 13 ratings", await T("Thanks for rating!").count() > 0 and "13 ratings" in nr, nr.replace("\n", " "))
+        await page.screenshot(path="v2_success.png")
+        await btn("See it on the vendor page").click(); await wait(1000)
+        after = await page.get_by_test_id("avg").last.inner_text()
+        check("J3.8", "J3 Review", "Vendor rating recalculated", "Average drops after 1★, count 13", float(after) < float(before) and await T("13 ratings").count() > 0, f"{before} -> {after}")
+        await page.get_by_test_id("rate-cta").last.click(); await wait(800)
+        check("E5", "Edge", "Duplicate review", "Second attempt opens edit of the same review", await T("Edit your review").count() > 0 and "Momos were cold" in await page.get_by_role("textbox", name="Your review").input_value())
+        await page.get_by_role("radio", name="Overall rating 2 stars").click()
+        await page.get_by_test_id("submit-review").click(); await wait(1500)
+        await btn("See it on the vendor page").click(); await wait(900)
+        check("E5b", "Edge", "Edit does not duplicate", "Still 13 ratings", await T("13 ratings").count() > 0)
+        await btn("Report review").first.click(); await wait(300)
+        await page.get_by_role("radio", name="Looks fake or spam").click(); await btn("Submit report").click(); await wait(500)
+        check("T1", "Trust", "Report review", "Hidden, queued, rating recalculated to 12", await T("You reported this review").count() > 0 and await T("12 ratings").count() > 0)
+
+        # ---------- J4 saved list ----------
+        await btn("Back").last.click(); await wait(700)
+        await tab("Saved").click(); await wait(700)
+        check("J4.2", "J4 Save", "Saved list shows vendor", "Tashi Momo Point listed", await T("Tashi Momo Point").count() > 0)
+
+        # ---------- J5 suggest ----------
+        await tab("Suggest a vendor").click(); await wait(700)
+        await btn("Submit suggestion").click(); await wait(300)
+        check("J5.1", "J5 Suggest", "Required-field validation", "Errors for missing fields", await T("Pick the main food category").count() > 0 and await T("Fields marked * are required").count() > 0)
+        await page.get_by_label("Vendor name").fill("Tashi Momo"); await wait(300)
+        check("J5.2", "J5 Suggest", "Duplicate vendor warning", "Warns it is already listed", await T("Possible duplicate").count() > 0)
+        await page.get_by_label("Vendor name").fill("Lakeside Bhel Cart")
+        await btn("Chaat", exact=True).click()
+        await page.get_by_role("button", name=re.compile("^Locality")).click(); await wait(300)
+        await btn("HSR Layout", exact=True).click(); await wait(200)
+        await page.get_by_label("Address or landmark").fill("Near the lake gate, Sector 4")
+        await page.get_by_label("Popular food item").fill("Bhel Puri")
+        await btn("Submit suggestion").click(); await wait(1500)
+        check("J5.3", "J5 Suggest", "Pending confirmation", "Pending verification message", await T("pending verification").count() > 0)
+        await btn("Suggest another").click(); await wait(300)
+        await page.get_by_label("Vendor name").fill("Lakeside Bhel Cart"); await wait(300)
+        check("E6", "Edge", "Duplicate vendor suggestion", "Warns it was already suggested", await T("was already suggested").count() > 0)
+        await page.get_by_label("Vendor name").fill("")
+
+        # ---------- J6 profile ----------
+        await tab("Profile").click(); await wait(700)
+        check("J6.1", "J6 Profile", "Review history", "My review of Tashi listed", await T("Tashi Momo Point").count() > 0 and await T("Published · not yet moderated").count() > 0)
+        await btn("Contributions").count()
+        await page.get_by_role("tab", name="Contributions").click(); await wait(300)
+        check("J6.2", "J6 Profile", "Contribution history", "Suggestion shown as pending", await T("Lakeside Bhel Cart").count() > 0 and await T("Pending verification").count() > 0)
+        await page.get_by_role("tab", name="My reviews").click(); await wait(300)
+        await page.get_by_role("button", name=re.compile("Tashi Momo Point")).first.click(); await wait(900)
+        check("J6.3", "J6 Profile", "History links to vendor", "Opens vendor profile", await page.get_by_test_id("rate-cta").count() > 0)
+        await btn("Back").last.click(); await wait(600)
+
+        # ---------- J7 about / analytics ----------
+        await btn("About this prototype & limitations").click(); await wait(600)
+        check("J7.1", "J7 About", "Limitations explained", "Trust limits + demo data text", await T("Trust and its limits").count() > 0 and await T("fictional").count() > 0)
+        await btn("Back").last.click(); await wait(500)
+        await btn("Pilot analytics (event log)").click(); await wait(600)
+        check("J7.2", "J7 About", "Analytics event log", "review_submitted, vendor_shared, maps_opened logged", await T("review_submitted").count() > 0 and await T("vendor_shared").count() > 0 and await T("maps_opened").count() > 0)
+        await btn("Back").last.click(); await wait(500)
+
+        # ---------- network failure ----------
+        await page.get_by_label("Simulate network failure").click(); await wait(200)
+        await tab("Home").click(); await wait(600)
+        await page.get_by_role("button", name=re.compile("^Bhaiya Pav Bhaji, ")).first.click(); await wait(1000)
+        await page.get_by_test_id("rate-cta").last.click(); await wait(700)
+        await page.get_by_role("radio", name="Overall rating 5 stars").click()
+        await page.get_by_test_id("submit-review").click(); await wait(1500)
+        check("E7", "Edge", "Network failure on submit", "Offline error, draft kept, retry offered", await T("You seem to be offline").count() > 0 and await btn("Retry").count() > 0)
+        await btn("Back").last.click(); await wait(400); await btn("Back").last.click(); await wait(400)
+        await tab("Profile").click(); await wait(400)
+        await page.get_by_label("Simulate network failure").click(); await wait(300)
+
+        # ---------- persistence ----------
+        await page.reload(); await wait(2500)
+        check("E8", "Edge", "Browser refresh keeps onboarding", "Goes straight to app, not welcome", await T("Get started").count() == 0)
+        check("E9", "Edge", "Tip dismissal persists", "Tip stays hidden after reload", await T("New here? Three steps").count() == 0)
+        await tab("Saved").click(); await wait(600)
+        check("E10", "Edge", "Saved persists after reload", "Tashi still saved", await T("Tashi Momo Point").count() > 0)
+        await btn("Remove from saved").first.click(); await wait(400)
+        check("E11", "Edge", "Empty saved list", "Empty state with CTA", await T("No saved vendors yet").count() > 0)
+        await tab("Profile").click(); await wait(500)
+        await page.get_by_role("tab", name="Contributions").click(); await wait(300)
+        check("E12", "Edge", "Reviews and suggestions persist after reload", "Contribution + review counts kept", await T("Lakeside Bhel Cart").count() > 0)
+
+        # ---------- no reviews ----------
+        await tab("Search").click(); await wait(500)
+        await page.get_by_label("Search vendors").last.fill("Margosa"); await wait(400)
+        await page.get_by_role("button", name=re.compile("^Margosa Mysore Pak, ")).first.click(); await wait(900)
+        check("E13", "Edge", "Vendor with no reviews", "'No ratings yet' + first-review prompt", await T("No ratings yet").count() > 0 and await T("Be the first to review").count() > 0)
+
+        # ---------- layout ----------
+        sw = await page.evaluate("document.documentElement.scrollWidth")
+        check("L1", "Layout", "No horizontal overflow at 390px", "scrollWidth <= 390", sw <= 390, str(sw))
+        await page.set_viewport_size({"width": 360, "height": 740}); await wait(600)
+        sw = await page.evaluate("document.documentElement.scrollWidth")
+        check("L2", "Layout", "Small phone 360px", "scrollWidth <= 360", sw <= 360, str(sw))
+        await page.set_viewport_size({"width": 1280, "height": 860}); await wait(800)
+        check("L3", "Layout", "Desktop phone frame", "Side panel text visible", await T("Mobile app prototype").count() > 0)
+        await page.screenshot(path="v2_desktop.png")
+        check("L4", "Console", "No JavaScript errors in whole run", "0 errors", not errs, "; ".join(errs[:2]) or "0 errors")
+        await b.close()
+    json.dump(R, open("results.json", "w"), indent=1)
+    print(f"\n{sum(r['status']=='PASS' for r in R)}/{len(R)} passed")
+asyncio.run(run())

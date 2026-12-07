@@ -1,17 +1,23 @@
 {
   "expo": {
-    "name": "streetbite-mobile",
-    "slug": "streetbite-mobile",
+    "name": "StreetBite",
+    "slug": "streetbite",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#FFF8EC",
+    "splash": {
+      "backgroundColor": "#173F68"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "com.streetbite.prototype"
     },
     "android": {
+      "package": "com.streetbite.prototype",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFF8EC",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +25,27 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "name": "StreetBite",
+      "themeColor": "#173F68",
+      "backgroundColor": "#FCE4CE"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "StreetBite uses your location to show the street food stalls closest to you."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "StreetBite lets you attach a food photo to your review.",
+          "cameraPermission": "StreetBite lets you take a photo of your food for your review."
+        }
+      ],
+      "expo-font"
+    ]
   }
 }
