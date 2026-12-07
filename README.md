@@ -11,7 +11,7 @@ A React Native + Expo prototype for the ROCKED Junior Product Manager assignment
 | Deliverable | Where |
 |---|---|
 | **Submission summary (PDF, 6 pages)** | [`docs/StreetBite_Assignment_Solution.pdf`](docs/StreetBite_Assignment_Solution.pdf): problem, solution, validation, MVP, Phase 2 Reels |
-| Clickable working prototype | Live preview: https://claude.ai/artifact/UUU953WKcxXASKKfZQeWTR · or run it via Expo Go / Android APK (below) |
+| Clickable working prototype | **Live on GitHub Pages: https://abhinav-git44.github.io/StreetBite/** · also at https://claude.ai/artifact/UUU953WKcxXASKKfZQeWTR · or run it via Expo Go / Android APK (below) |
 | Product strategy (case study) | [`docs/StreetBite_Product_Strategy.md`](docs/StreetBite_Product_Strategy.md) |
 | How to validate the idea | [`docs/StreetBite_Product_Validation_Strategy.md`](docs/StreetBite_Product_Validation_Strategy.md) |
 | Bare-minimum MVP and pilot | [`docs/StreetBite_MVP_and_Pilot_Plan.md`](docs/StreetBite_MVP_and_Pilot_Plan.md) |
@@ -49,6 +49,13 @@ npx serve dist          # or any static server; works from a sub-path too
 On a wide screen the app is shown inside a phone frame. On a phone browser it fills the screen. Browser fallbacks: haptics are skipped; photos come from file upload ("Upload a photo"); Share uses the Web Share API or copies to the clipboard; Directions is a link to Google Maps; location uses browser geolocation, or the manual locality picker if denied. Data persists in the browser's `localStorage`.
 
 ## Deployment
+
+### GitHub Pages (live)
+The web preview is served from the `gh-pages` branch at **https://abhinav-git44.github.io/StreetBite/**. To redeploy after changes, run:
+```bash
+npm run deploy:gh-pages
+```
+This builds `dist/`, adds `.nojekyll` (so the bundled fonts under `assets/node_modules/` are served), and force-pushes it to `gh-pages`.
 
 ### Vercel (web preview)
 `vercel.json` is included: install `npm ci`, build `EXPO_OFFLINE=1 npm run export:web`, output `dist/`, long-cache headers for hashed bundles.
